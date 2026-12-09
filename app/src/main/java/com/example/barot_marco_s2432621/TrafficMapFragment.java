@@ -1,50 +1,61 @@
 package com.example.barot_marco_s2432621;
 
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.res.Configuration;
 import android.os.Bundle;
-import android.util.Log;
-import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.gms.maps.CameraUpdateFactory;
 import com.google.android.gms.maps.GoogleMap;
-import com.google.android.gms.maps.OnMapReadyCallback;
 import com.google.android.gms.maps.SupportMapFragment;
-import com.google.android.gms.maps.model.BitmapDescriptorFactory;
 import com.google.android.gms.maps.model.LatLng;
 import com.google.android.gms.maps.model.LatLngBounds;
+import com.google.android.gms.maps.model.MapStyleOptions;
 import com.google.android.gms.maps.model.Marker;
 import com.google.android.gms.maps.model.MarkerOptions;
+import com.google.android.gms.maps.model.Polyline;
 import com.google.android.gms.maps.model.PolylineOptions;
+import com.google.android.material.color.MaterialColors;
+import com.google.maps.android.clustering.Cluster;
+import com.google.maps.android.clustering.ClusterItem;
+import com.google.maps.android.clustering.ClusterManager;
+import com.google.maps.android.clustering.view.DefaultClusterRenderer;
 
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Locale;
+import java.util.List;
 
-public class TrafficMapFragment extends Fragment implements OnMapReadyCallback {
+/** Map of the filtered situations: clustered pins plus a line for each affected stretch of road. */
+public class TrafficMapFragment extends Fragment {
 
-    private GoogleMap mMap;
+    private static final LatLng SCOTLAND = new LatLng(56.80, -4.20);
+    private static final double MAX_LINE_KM = 20.0;
+
+    private static double spanKm(List<TrafficSituations.Coordinate> coords) {
+        TrafficSituations.Coordinate first = coords.get(0);
+        TrafficSituations.Coordinate last = coords.get(coords.size() - 1);
+        return TrafficFilter.distanceKm(first.latitude, first.longitude, last.latitude, last.longitude);
+    }
+
     private TrafficViewModel viewModel;
-    private final HashMap<String, TrafficSituations> markerMap = new HashMap<>();
+    private GoogleMap map;
+    private ClusterManager<SituationItem> clusterManager;
+    private final List<Polyline> polylines = new ArrayList<>();
+
+    /** Set when the data changes; the camera is fitted once the map is visible and laid out. */
+    private boolean pendingFit = true;
 
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        return inflater.inflate(R.layout.fragment_traffic_map, container, false);
+        return inflater.inflate(R.layout.fragment_map, container, false);
     }
 
     @Override
@@ -53,207 +64,188 @@ public class TrafficMapFragment extends Fragment implements OnMapReadyCallback {
         viewModel = new ViewModelProvider(requireActivity()).get(TrafficViewModel.class);
 
         SupportMapFragment mapFragment = (SupportMapFragment) getChildFragmentManager().findFragmentById(R.id.map);
-        if (mapFragment != null) {
-            mapFragment.getMapAsync(this);
+        if (mapFragment != null) mapFragment.getMapAsync(this::onMapReady);
+
+        view.findViewById(R.id.myLocationFab).setOnClickListener(v ->
+                ((MainActivity) requireActivity()).withLocation((lat, lon) -> {
+                    enableMyLocationLayer();
+                    if (map != null) {
+                        map.animateCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(lat, lon), 11f));
+                    }
+                }));
+    }
+
+    private void onMapReady(GoogleMap googleMap) {
+        map = googleMap;
+        Context c = requireContext();
+
+        if (isNight()) {
+            map.setMapStyle(MapStyleOptions.loadRawResourceStyle(c, R.raw.map_style_night));
+        }
+        int pad = (int) SituationStyle.dp(c, 8);
+        map.setPadding(pad, (int) SituationStyle.dp(c, 48), pad, pad);
+        map.getUiSettings().setMapToolbarEnabled(false);
+        map.getUiSettings().setMyLocationButtonEnabled(false);
+        map.moveCamera(CameraUpdateFactory.newLatLngZoom(SCOTLAND, 6f));
+        enableMyLocationLayer();
+
+        clusterManager = new ClusterManager<>(c, map);
+        clusterManager.setRenderer(new Renderer(c, map, clusterManager));
+        clusterManager.setOnClusterItemClickListener(item -> {
+            DetailsBottomSheet.show(getParentFragmentManager(), item.situation);
+            return true;
+        });
+        clusterManager.setOnClusterClickListener(this::zoomInto);
+        map.setOnCameraIdleListener(clusterManager);
+        map.setOnMarkerClickListener(clusterManager);
+        map.setOnPolylineClickListener(line -> {
+            Object tag = line.getTag();
+            if (tag instanceof TrafficSituations) {
+                DetailsBottomSheet.show(getParentFragmentManager(), (TrafficSituations) tag);
+            }
+        });
+
+        map.setOnMapLoadedCallback(this::fitIfPending);
+        viewModel.getDisplayed().observe(getViewLifecycleOwner(), this::render);
+    }
+
+    private void render(List<TrafficSituations> situations) {
+        if (map == null || clusterManager == null) return;
+        Context c = requireContext();
+
+        clusterManager.clearItems();
+        for (Polyline p : polylines) p.remove();
+        polylines.clear();
+
+        for (TrafficSituations s : situations) {
+            if (Double.isNaN(s.getLatitude()) || Double.isNaN(s.getLongitude())) continue;
+            clusterManager.addItem(new SituationItem(s));
+
+            // The feed only gives the ends of a stretch, so the line is straight; skip long ones
+            // where a straight line would cut across the countryside instead of following the road.
+            List<TrafficSituations.Coordinate> coords = s.getCoordinates();
+            if (coords.size() >= 2 && spanKm(coords) <= MAX_LINE_KM) {
+                PolylineOptions line = new PolylineOptions()
+                        .color(SituationStyle.accent(c, s))
+                        .width(SituationStyle.dp(c, 4))
+                        .clickable(true);
+                for (TrafficSituations.Coordinate p : coords) line.add(new LatLng(p.latitude, p.longitude));
+                Polyline polyline = map.addPolyline(line);
+                polyline.setTag(s);
+                polylines.add(polyline);
+            }
+        }
+        clusterManager.cluster();
+
+        pendingFit = true;
+        fitIfPending();
+    }
+
+    /** Fits the camera around the current results, once the map is visible and has a size. */
+    private void fitIfPending() {
+        View mapView = getView();
+        if (!pendingFit || map == null || mapView == null || isHidden()
+                || mapView.getWidth() == 0 || mapView.getHeight() == 0) {
+            return;
+        }
+        pendingFit = false;
+
+        List<TrafficSituations> situations = viewModel.getDisplayed().getValue();
+        LatLngBounds.Builder bounds = new LatLngBounds.Builder();
+        int count = 0;
+        LatLng last = null;
+        if (situations != null) {
+            for (TrafficSituations s : situations) {
+                if (Double.isNaN(s.getLatitude())) continue;
+                last = new LatLng(s.getLatitude(), s.getLongitude());
+                bounds.include(last);
+                count++;
+            }
+        }
+
+        if (count == 0) {
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(SCOTLAND, 6f));
+        } else if (count == 1) {
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(last, 12f));
         } else {
-            Toast.makeText(requireContext(), "Failed to load map.", Toast.LENGTH_SHORT).show();
+            int padding = (int) SituationStyle.dp(requireContext(), 48);
+            map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), padding));
+        }
+    }
+
+    private boolean zoomInto(Cluster<SituationItem> cluster) {
+        LatLngBounds.Builder bounds = new LatLngBounds.Builder();
+        for (SituationItem item : cluster.getItems()) bounds.include(item.getPosition());
+        int padding = (int) SituationStyle.dp(requireContext(), 64);
+        map.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), padding));
+        return true;
+    }
+
+    @SuppressLint("MissingPermission") // checked by MainActivity.hasLocationPermission()
+    private void enableMyLocationLayer() {
+        if (map != null && ((MainActivity) requireActivity()).hasLocationPermission()) {
+            map.setMyLocationEnabled(true);
         }
     }
 
     @Override
-    public void onMapReady(@NonNull GoogleMap googleMap) {
-        mMap = googleMap;
-
-        mMap.setInfoWindowAdapter(new GoogleMap.InfoWindowAdapter() {
-            @Nullable
-            @Override
-            public View getInfoWindow(@NonNull Marker marker) {
-                return null;
-            }
-
-            @Nullable
-            @Override
-            public View getInfoContents(@NonNull Marker marker) {
-                LinearLayout info = new LinearLayout(requireContext());
-                info.setOrientation(LinearLayout.VERTICAL);
-
-                TextView title = new TextView(requireContext());
-                title.setTextColor(Color.BLACK);
-                title.setGravity(Gravity.CENTER);
-                title.setTypeface(null, Typeface.BOLD);
-                title.setText(marker.getTitle());
-
-                TextView snippet = new TextView(requireContext());
-                snippet.setTextColor(Color.DKGRAY);
-                snippet.setText(marker.getSnippet());
-                snippet.setMaxWidth(800);
-
-                info.addView(title);
-                info.addView(snippet);
-                return info;
-            }
-        });
-
-        mMap.setOnInfoWindowClickListener(marker -> {
-            TrafficSituations situation = markerMap.get(marker.getId());
-            if (situation != null) {
-                showSituationDetails(situation);
-            }
-        });
-
-        viewModel.getDisplayedSituations().observe(getViewLifecycleOwner(), this::updateMapMarkers);
-    }
-
-    private void updateMapMarkers(ArrayList<TrafficSituations> situations) {
-        if (mMap == null) return;
-        mMap.clear();
-        markerMap.clear();
-
-        LatLngBounds.Builder builder = new LatLngBounds.Builder();
-        int validMarkersCount = 0;
-        LatLng singlePosition = null;
-
-        for (TrafficSituations situation : situations) {
-            String category = situation.getCategory();
-            float markerColor = BitmapDescriptorFactory.HUE_RED;
-            int polylineColor = Color.RED;
-            if ("ROADWORKS".equals(category)) {
-                markerColor = BitmapDescriptorFactory.HUE_ORANGE;
-                polylineColor = Color.parseColor("#FF9800");
-            }
-
-            String roadName = situation.getRoadName() != null ? situation.getRoadName() : "Unknown Road";
-            String title = roadName + " - " + formatSituationType(situation.getType());
-
-            String description = situation.getDescription();
-            if (description != null && description.length() > 80) {
-                description = description.substring(0, 77) + "...";
-            } else if (description == null) {
-                description = "No description available";
-            }
-
-            // Draw polyline if multiple valid coordinates exist for road segment
-            ArrayList<TrafficSituations.Coordinate> coords = situation.getCoordinates();
-            if (coords != null && coords.size() >= 2) {
-                PolylineOptions polylineOptions = new PolylineOptions()
-                        .color(polylineColor)
-                        .width(10f);
-
-                for (TrafficSituations.Coordinate coord : coords) {
-                    if (coord.latitude >= -90.0 && coord.latitude <= 90.0
-                            && coord.longitude >= -180.0 && coord.longitude <= 180.0
-                            && (coord.latitude != 0.0 || coord.longitude != 0.0)) {
-
-                        LatLng pt = new LatLng(coord.latitude, coord.longitude);
-                        polylineOptions.add(pt);
-                        builder.include(pt);
-                        validMarkersCount++;
-                        singlePosition = pt;
-                    }
-                }
-
-                if (polylineOptions.getPoints().size() >= 2) {
-                    mMap.addPolyline(polylineOptions);
-                }
-            }
-
-            // Primary single marker position
-            double lat = situation.getLatitude();
-            double lng = situation.getLongitude();
-
-            if (!Double.isNaN(lat) && !Double.isNaN(lng)
-                    && lat >= -90.0 && lat <= 90.0
-                    && lng >= -180.0 && lng <= 180.0
-                    && (lat != 0.0 || lng != 0.0)) {
-
-                LatLng position = new LatLng(lat, lng);
-                builder.include(position);
-                validMarkersCount++;
-                singlePosition = position;
-
-                Marker marker = mMap.addMarker(new MarkerOptions()
-                        .position(position)
-                        .title(title)
-                        .snippet(description)
-                        .icon(BitmapDescriptorFactory.defaultMarker(markerColor)));
-
-                if (marker != null) {
-                    markerMap.put(marker.getId(), situation);
-                }
-            }
-        }
-
-        if (validMarkersCount > 1) {
-            mMap.setOnMapLoadedCallback(() -> {
-                try {
-                    LatLngBounds bounds = builder.build();
-                    int padding = 150;
-                    mMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padding));
-                } catch (Exception e) {
-                    Log.e("TrafficMapFragment", "Error setting bounds", e);
-                }
-            });
-        } else if (validMarkersCount == 1 && singlePosition != null) {
-            mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(singlePosition, 12));
-        } else {
-            LatLng scotland = new LatLng(56.4907, -4.2026);
-            mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(scotland, 7));
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (!hidden) {
+            View v = getView();
+            // Wait for layout so the map has a size before fitting the camera
+            if (v != null) v.post(this::fitIfPending);
         }
     }
 
-    private void showSituationDetails(TrafficSituations situation) {
-        View dialogView = getLayoutInflater().inflate(R.layout.dialog_traffic_details, null);
-        TextView roadText = dialogView.findViewById(R.id.detailRoad);
-        TextView typeText = dialogView.findViewById(R.id.detailType);
-        TextView descriptionText = dialogView.findViewById(R.id.detailDescription);
-        TextView impactText = dialogView.findViewById(R.id.detailImpact);
-        TextView startDateText = dialogView.findViewById(R.id.detailStartDate);
-        TextView endDateText = dialogView.findViewById(R.id.detailEndDate);
-
-        roadText.setText(formatValue(situation.getRoadName()));
-        typeText.setText(formatSituationType(situation.getType()));
-        descriptionText.setText(formatValue(situation.getDescription()));
-
-        String impact = situation.getImpact();
-        if (impact != null && impact.startsWith("numberOfOperationalLanes:")) {
-            impact = "Operational lanes: " + impact.substring("numberOfOperationalLanes:".length()).trim();
-        }
-        impactText.setText(formatValue(impact));
-
-        startDateText.setText(formatDate(situation.getStartDate()));
-        endDateText.setText(formatDate(situation.getEndDate()));
-
-        new AlertDialog.Builder(requireContext())
-                .setView(dialogView)
-                .setPositiveButton("Close", null)
-                .show();
+    private boolean isNight() {
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private String formatSituationType(String type) {
-        if (type == null || type.trim().isEmpty()) return "Unknown incident";
-        switch (type) {
-            case "RoadOrCarriagewayOrLaneManagement": return "Road Management";
-            case "Accident": return "Traffic Accident";
-            case "MaintenanceWorks": return "Maintenance Works";
-            case "ConstructionWorks": return "Construction Works";
-            case "VehicleObstruction": return "Vehicle Obstruction";
-            case "GeneralObstruction": return "Road Obstruction";
-            default: return type;
+    // ---- Clustering ---------------------------------------------------------------------
+
+    static final class SituationItem implements ClusterItem {
+        final TrafficSituations situation;
+        private final LatLng position;
+
+        SituationItem(TrafficSituations situation) {
+            this.situation = situation;
+            this.position = new LatLng(situation.getLatitude(), situation.getLongitude());
+        }
+
+        @NonNull @Override public LatLng getPosition() { return position; }
+        @Nullable @Override public String getTitle() { return null; }
+        @Nullable @Override public String getSnippet() { return null; }
+        @Nullable @Override public Float getZIndex() {
+            return SituationStyle.isIncident(situation) ? 1f : 0f; // incidents above roadworks
         }
     }
 
-    private String formatDate(String dateString) {
-        if (dateString == null || dateString.trim().isEmpty()) return "Not available";
-        try {
-            OffsetDateTime date = OffsetDateTime.parse(dateString);
-            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a", Locale.UK);
-            return date.format(formatter);
-        } catch (Exception e) {
-            return dateString;
-        }
-    }
+    private static final class Renderer extends DefaultClusterRenderer<SituationItem> {
+        private final Context context;
+        private final int clusterColor;
 
-    private String formatValue(String value) {
-        return (value == null || value.trim().isEmpty()) ? "Not available" : value;
+        Renderer(Context context, GoogleMap map, ClusterManager<SituationItem> manager) {
+            super(context, map, manager);
+            this.context = context;
+            this.clusterColor = androidx.core.content.ContextCompat.getColor(context, R.color.map_cluster);
+            setMinClusterSize(4);
+        }
+
+        @Override
+        protected void onBeforeClusterItemRendered(@NonNull SituationItem item, @NonNull MarkerOptions options) {
+            options.icon(MapMarkers.pin(context, item.situation)).anchor(0.5f, 0.5f);
+        }
+
+        @Override
+        protected void onClusterItemUpdated(@NonNull SituationItem item, @NonNull Marker marker) {
+            marker.setIcon(MapMarkers.pin(context, item.situation));
+        }
+
+        @Override
+        public int getColor(int clusterSize) {
+            return clusterColor;
+        }
     }
 }

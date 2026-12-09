@@ -8,6 +8,7 @@ import org.xmlpull.v1.XmlPullParserFactory;
 
 import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,6 +63,11 @@ public class TrafficXmlParser {
             String impact = "";
             String startDate = "";
             String endDate = "";
+            String ilcRoad = "";
+            String locationName = "";
+            String direction = "";
+            boolean insideIlc = false;
+            boolean insideOtherName = false;
 
             double currentLat = Double.NaN;
             double currentLon = Double.NaN;
@@ -95,6 +101,11 @@ public class TrafficXmlParser {
                             impact = "";
                             startDate = "";
                             endDate = "";
+                            ilcRoad = "";
+                            locationName = "";
+                            direction = "";
+                            insideIlc = false;
+                            insideOtherName = false;
                             currentLat = Double.NaN;
                             currentLon = Double.NaN;
 
@@ -112,7 +123,7 @@ public class TrafficXmlParser {
                             // first value, so keep the first record's type too for consistency.
                             for (int i = 0; type.isEmpty() && i < parser.getAttributeCount(); i++) {
                                 String attrName = parser.getAttributeName(i);
-                                if (attrName.equalsIgnoreCase("type") || attrName.toLowerCase().endsWith(":type")) {
+                                if (attrName.equalsIgnoreCase("type") || attrName.toLowerCase(Locale.ROOT).endsWith(":type")) {
                                     String attrVal = parser.getAttributeValue(i);
                                     if (attrVal != null && !attrVal.isEmpty()) {
                                         if (attrVal.contains(":")) {
@@ -127,6 +138,12 @@ public class TrafficXmlParser {
                         else if (insideSituation && currentTag.equalsIgnoreCase("generalPublicComment")) {
                             insideComment = true;
                             commentDepth = parser.getDepth();
+                        }
+                        else if (insideSituation && currentTag.equalsIgnoreCase("ilc")) {
+                            insideIlc = true;
+                        }
+                        else if (insideSituation && currentTag.equalsIgnoreCase("otherName")) {
+                            insideOtherName = true;
                         }
                         break;
 
@@ -148,6 +165,23 @@ public class TrafficXmlParser {
                                         descriptionBuilder.append(" ");
                                     }
                                     descriptionBuilder.append(text);
+                                }
+                            }
+                            else if (insideIlc && currentTag.equalsIgnoreCase("value")) {
+                                // TPEG location code descriptor, e.g. "M8"
+                                if (ilcRoad.isEmpty()) {
+                                    ilcRoad = text;
+                                }
+                            }
+                            else if (insideOtherName && currentTag.equalsIgnoreCase("value")) {
+                                // Human-readable location, e.g. "M8 J18 Charing Cross"
+                                if (locationName.isEmpty()) {
+                                    locationName = text;
+                                }
+                            }
+                            else if (currentTag.equalsIgnoreCase("tpegDirection")) {
+                                if (direction.isEmpty()) {
+                                    direction = text;
                                 }
                             }
                             else if (currentTag.equalsIgnoreCase("roadNumber")) {
@@ -213,6 +247,12 @@ public class TrafficXmlParser {
                     case XmlPullParser.END_TAG:
                         String endTag = parser.getName();
 
+                        if (endTag.equalsIgnoreCase("ilc")) {
+                            insideIlc = false;
+                        } else if (endTag.equalsIgnoreCase("otherName")) {
+                            insideOtherName = false;
+                        }
+
                         if (endTag.equalsIgnoreCase("generalPublicComment")
                                 && insideComment
                                 && parser.getDepth() == commentDepth) {
@@ -227,6 +267,9 @@ public class TrafficXmlParser {
                                 finalRoad = roadNumber;
                             }
                             if (finalRoad.isEmpty()) {
+                                finalRoad = ilcRoad;
+                            }
+                            if (finalRoad.isEmpty()) {
                                 finalRoad = extractRoadName(finalDescription);
                             }
 
@@ -238,6 +281,8 @@ public class TrafficXmlParser {
                                 currentSituation.setImpact(impact);
                                 currentSituation.setStartDate(startDate);
                                 currentSituation.setEndDate(endDate);
+                                currentSituation.setLocationName(locationName);
+                                currentSituation.setDirection(direction);
 
                                 situations.add(currentSituation);
                             }

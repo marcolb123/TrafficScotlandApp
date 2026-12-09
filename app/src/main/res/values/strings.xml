@@ -1,4 +1,40 @@
 <resources>
-    <string name="app_name">Barot_Marco_s2432621</string>
-    <string name="title_activity_maps">MapsActivity</string>
+    <string name="app_name">Roadwatch</string>
+    <string name="app_tagline">Live roadworks and incidents across Scotland</string>
+
+    <string name="search_hint">Search a road, e.g. M8</string>
+    <string name="chip_near_me">Near me</string>
+    <string name="chip_incidents">Incidents</string>
+    <string name="chip_roadworks">Roadworks</string>
+    <string name="chip_closures">Closures</string>
+    <string name="refresh">Refresh</string>
+    <string name="nav_list">List</string>
+    <string name="nav_map">Map</string>
+
+    <string name="offline_banner">Offline: showing saved data</string>
+    <string name="demo_label">Demo data</string>
+
+    <string name="empty_title">Nothing matches</string>
+    <string name="empty_message">Try another road or clear the filters.</string>
+    <string name="empty_near_me">Nothing within %1$d km of you. Try clearing the filters.</string>
+    <string name="clear_filters">Clear filters</string>
+    <string name="error_title">Couldn\'t load traffic</string>
+    <string name="retry">Retry</string>
+
+    <string name="near_me_permission">Location permission is needed for Near me.</string>
+    <string name="near_me_outside_scotland">You\'re outside Scotland, so Near me is showing Glasgow.</string>
+    <string name="near_me_unavailable">Couldn\'t get your location.</string>
+    <string name="my_location">My location</string>
+
+    <string name="details_impact">Impact</string>
+    <string name="details_started">Started</string>
+    <string name="details_ends">Ends</string>
+    <string name="details_directions">Directions</string>
+    <string name="details_share">Share</string>
+    <string name="details_source">Source: Traffic Scotland</string>
+    <string name="share_title">Share traffic update</string>
+
+    <string name="legend_incident">Incident</string>
+    <string name="legend_roadworks">Roadworks</string>
+    <string name="road_badge_description">Road %1$s</string>
 </resources>

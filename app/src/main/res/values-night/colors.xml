@@ -1,16 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="screen_background">#121418</color>
-    <color name="surface">#1E2228</color>
-    <color name="text_accent">#9EC5F5</color>
-    <color name="text_secondary">#B0BAC6</color>
-    <color name="text_muted">#A0A8B2</color>
-    <color name="text_label">#94A3B8</color>
-    <color name="text_body">#E5E9EF</color>
-    <color name="divider">#3A404A</color>
-    <color name="divider_light">#333943</color>
+    <color name="md_primary">#A4C9FF</color>
+    <color name="md_on_primary">#00315D</color>
+    <color name="md_primary_container">#004883</color>
+    <color name="md_on_primary_container">#D4E3FF</color>
+    <color name="md_secondary">#BCC7DC</color>
+    <color name="md_on_secondary">#263141</color>
+    <color name="md_secondary_container">#3D4758</color>
+    <color name="md_on_secondary_container">#D8E3F8</color>
+    <color name="md_background">#111318</color>
+    <color name="md_surface">#111318</color>
+    <color name="md_on_surface">#E1E2E9</color>
+    <color name="md_on_surface_variant">#C3C6CF</color>
+    <color name="md_surface_container_lowest">#0C0E13</color>
+    <color name="md_surface_container_low">#191C20</color>
+    <color name="md_surface_container">#1D2024</color>
+    <color name="md_surface_container_high">#282A2F</color>
+    <color name="md_surface_container_highest">#33353A</color>
+    <color name="md_outline">#8D9199</color>
+    <color name="md_outline_variant">#43474E</color>
+    <color name="md_error">#FFB4AB</color>
 
-    <color name="row_incident">#3A2326</color>
-    <color name="row_roadworks_long">#3A2E1E</color>
-    <color name="row_roadworks_short">#26321F</color>
+    <color name="incident">#FFB4AB</color>
+    <color name="incident_container">#93000A</color>
+    <color name="on_incident_container">#FFDAD6</color>
+    <color name="roadworks">#FFB870</color>
+    <color name="roadworks_container">#6A3C00</color>
+    <color name="on_roadworks_container">#FFDCBE</color>
+
+    <color name="skeleton">#33353A</color>
 </resources>

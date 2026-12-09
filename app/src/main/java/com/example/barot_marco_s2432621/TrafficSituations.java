@@ -14,6 +14,8 @@ public class TrafficSituations implements Serializable {
     private String impact;
     private String startDate;
     private String endDate;
+    private String locationName = "";
+    private String direction = "";
 
     private double latitude = Double.NaN;
     private double longitude = Double.NaN;
@@ -97,6 +99,22 @@ public class TrafficSituations implements Serializable {
 
     public void setEndDate(String endDate) {
         this.endDate = endDate;
+    }
+
+    public String getLocationName() {
+        return locationName;
+    }
+
+    public void setLocationName(String locationName) {
+        this.locationName = locationName == null ? "" : locationName;
+    }
+
+    public String getDirection() {
+        return direction;
+    }
+
+    public void setDirection(String direction) {
+        this.direction = direction == null ? "" : direction;
     }
 
     public void addCoordinate(double lat, double lon) {

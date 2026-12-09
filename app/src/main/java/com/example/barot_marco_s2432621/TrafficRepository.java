@@ -1,186 +1,245 @@
 package com.example.barot_marco_s2432621;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
 
-import androidx.lifecycle.MutableLiveData;
-
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+/**
+ * Loads traffic situations from the live Traffic Scotland feeds (with an offline cache),
+ * or from a bundled snapshot in the demo flavour.
+ */
 public class TrafficRepository {
+
+    private static final String TAG = "TrafficRepository";
 
     private static final String UNPLANNED_EVENTS_URL = "https://datex2.trafficscotland.org/rest/2.3/publications/UnplannedEvents/Content.xml";
     private static final String ROADWORKS_URL = "https://datex2.trafficscotland.org/rest/2.3/publications/CurrentRoadworks/Content.xml";
 
-    private final ExecutorService executorService;
+    private static final String INCIDENTS_CACHE = "incidents_cache.xml";
+    private static final String ROADWORKS_CACHE = "roadworks_cache.xml";
+    private static final String PREFS = "TrafficAppPrefs";
+    private static final String PREF_UPDATED_AT = "last_update_millis";
+
+    private static final Pattern PUBLICATION_TIME = Pattern.compile("<publicationTime>([^<]+)</publicationTime>");
+
+    /** Outcome of one load. Exactly one of situations / error is set. */
+    public static final class Result {
+        public final ArrayList<TrafficSituations> situations;
+        public final long updatedAtMillis;
+        public final boolean fromCache;
+        public final String error;
+
+        private Result(ArrayList<TrafficSituations> situations, long updatedAtMillis, boolean fromCache, String error) {
+            this.situations = situations;
+            this.updatedAtMillis = updatedAtMillis;
+            this.fromCache = fromCache;
+            this.error = error;
+        }
+
+        static Result success(ArrayList<TrafficSituations> situations, long updatedAtMillis, boolean fromCache) {
+            return new Result(situations, updatedAtMillis, fromCache, null);
+        }
+
+        static Result failure(String error) {
+            return new Result(null, 0, false, error);
+        }
+    }
+
+    /** Called on a background thread. */
+    public interface Callback {
+        void onResult(Result result);
+    }
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Context context;
 
     public TrafficRepository(Context context) {
         this.context = context.getApplicationContext();
-        this.executorService = Executors.newSingleThreadExecutor();
     }
 
-    private void saveToCache(String fileName, String data) {
-        try (FileOutputStream fos = context.openFileOutput(fileName, Context.MODE_PRIVATE)) {
-            fos.write(data.getBytes(StandardCharsets.UTF_8));
-        } catch (Exception e) {
-            Log.e("TrafficRepository", "Error saving cache file: " + fileName, e);
-        }
+    public void fetch(Callback callback) {
+        executor.execute(() -> callback.onResult(BuildConfig.DEMO_MODE ? loadDemo() : loadLive()));
     }
 
-    private String readFromCache(String fileName) throws Exception {
-        File file = new File(context.getFilesDir(), fileName);
-        if (!file.exists()) {
-            throw new Exception("Cache file does not exist");
-        }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(context.openFileInput(fileName), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line).append("\n");
-            }
-        }
-        return sb.toString();
+    public void shutdown() {
+        executor.shutdownNow();
     }
 
-    private String downloadXml(String urlString) throws Exception {
-        HttpURLConnection connection = null;
+    // ---- Demo flavour -------------------------------------------------------------------
+
+    private Result loadDemo() {
         try {
-            URL url = new URL(urlString);
-            connection = (HttpURLConnection) url.openConnection();
-            connection.setReadTimeout(10000);
-            connection.setConnectTimeout(15000);
-            connection.setRequestMethod("GET");
-            connection.setDoInput(true);
+            // Short pause so the loading state is visible, as it would be on a real network
+            Thread.sleep(700);
+            String incidentsXml = readAsset("demo/incidents.xml");
+            String roadworksXml = readAsset("demo/roadworks.xml");
+            ArrayList<TrafficSituations> all = parseBoth(incidentsXml, roadworksXml);
 
-            String credentials = BuildConfig.CLIENT_ID + ":" + BuildConfig.CLIENT_KEY;
-            String encodedCredentials = Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
-            connection.setRequestProperty("Authorization", "Basic " + encodedCredentials);
-
-            int responseCode = connection.getResponseCode();
-            Log.d("TrafficDebug", "HTTP response code: " + responseCode + " for URL: " + urlString);
-            if (responseCode != HttpURLConnection.HTTP_OK) {
-                throw new Exception("HTTP Error: " + responseCode);
-            }
-
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line).append("\n");
+            // Move the snapshot's timestamps forward so "Started 2 h ago" stays realistic
+            OffsetDateTime published = publicationTime(incidentsXml);
+            if (published != null) {
+                Duration offset = Duration.between(published, OffsetDateTime.now());
+                for (TrafficSituations s : all) {
+                    s.setStartDate(shift(s.getStartDate(), offset));
+                    s.setEndDate(shift(s.getEndDate(), offset));
                 }
             }
-            return sb.toString();
-        } finally {
-            if (connection != null) {
-                connection.disconnect();
-            }
+            return Result.success(all, System.currentTimeMillis(), false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Result.failure("Loading was cancelled.");
+        } catch (Exception e) {
+            Log.e(TAG, "Unable to load demo data", e);
+            return Result.failure("Unable to load the demo data.");
         }
     }
 
-    public void fetchTrafficData(MutableLiveData<ArrayList<TrafficSituations>> dataLiveData,
-                                 MutableLiveData<String> statusLiveData,
-                                 MutableLiveData<Boolean> isDownloadingLiveData,
-                                 MutableLiveData<String> updateTimeLiveData,
-                                 MutableLiveData<Boolean> isCachedLiveData) {
-                                     
-        // isDownloadingLiveData is set to true synchronously by the caller (TrafficViewModel)
-        statusLiveData.postValue("Downloading incidents and roadworks...");
+    private String readAsset(String path) throws IOException {
+        try (InputStream in = context.getAssets().open(path)) {
+            return readAll(in);
+        }
+    }
 
-        executorService.execute(() -> {
-            Log.d("TrafficDebug", "Repository background thread started");
-            boolean isCachedData = false;
-            String incidentsXml = null;
-            String roadworksXml = null;
-            String updateTime = null;
+    static OffsetDateTime publicationTime(String xml) {
+        Matcher m = PUBLICATION_TIME.matcher(xml);
+        if (!m.find()) return null;
+        try {
+            return OffsetDateTime.parse(m.group(1).trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
-            try {
-                incidentsXml = downloadXml(UNPLANNED_EVENTS_URL);
-                roadworksXml = downloadXml(ROADWORKS_URL);
+    static String shift(String isoTime, Duration offset) {
+        if (isoTime == null || isoTime.isEmpty()) return isoTime;
+        try {
+            return OffsetDateTime.parse(isoTime).plus(offset).toString();
+        } catch (Exception e) {
+            return isoTime;
+        }
+    }
 
-                Log.d("TrafficDebug", "Downloaded XML lengths: incidents=" + (incidentsXml != null ? incidentsXml.length() : 0) + ", roadworks=" + (roadworksXml != null ? roadworksXml.length() : 0));
+    // ---- Live flavour -------------------------------------------------------------------
 
-                if (incidentsXml == null || incidentsXml.isEmpty() || roadworksXml == null || roadworksXml.isEmpty()) {
-                    throw new Exception("Downloaded XML is empty");
-                }
+    private Result loadLive() {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String incidentsXml;
+        String roadworksXml;
+        long updatedAt;
+        boolean fromCache = false;
 
-                saveToCache("incidents_cache.xml", incidentsXml);
-                saveToCache("roadworks_cache.xml", roadworksXml);
-
-                DateTimeFormatter formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.UK);
-                updateTime = OffsetDateTime.now().format(formatter);
-                context.getSharedPreferences("TrafficAppPrefs", Context.MODE_PRIVATE)
-                        .edit().putString("last_update_time", updateTime).apply();
-
-            } catch (Exception networkException) {
-                Log.e("TrafficRepository", "Network error, attempting to load cache", networkException);
-
-                try {
-                    incidentsXml = readFromCache("incidents_cache.xml");
-                    roadworksXml = readFromCache("roadworks_cache.xml");
-
-                    if (incidentsXml == null || incidentsXml.isEmpty() || roadworksXml == null || roadworksXml.isEmpty()) {
-                        throw new Exception("Cache is empty or invalid");
-                    }
-
-                    updateTime = context.getSharedPreferences("TrafficAppPrefs", Context.MODE_PRIVATE)
-                            .getString("last_update_time", "Unknown");
-
-                    isCachedData = true;
-                } catch (Exception cacheException) {
-                    Log.e("TrafficRepository", "Error loading offline data", cacheException);
-                    isDownloadingLiveData.postValue(false);
-                    statusLiveData.postValue("Unable to download traffic information and no offline data available.");
-                    return;
-                }
+        try {
+            if (BuildConfig.CLIENT_ID.isEmpty() || BuildConfig.CLIENT_KEY.isEmpty()) {
+                throw new IllegalStateException("No Traffic Scotland API credentials in secrets.properties");
             }
-
+            incidentsXml = download(UNPLANNED_EVENTS_URL);
+            roadworksXml = download(ROADWORKS_URL);
+            writeFile(INCIDENTS_CACHE, incidentsXml);
+            writeFile(ROADWORKS_CACHE, roadworksXml);
+            updatedAt = System.currentTimeMillis();
+            prefs.edit().putLong(PREF_UPDATED_AT, updatedAt).apply();
+        } catch (Exception networkError) {
+            Log.w(TAG, "Download failed, trying offline cache", networkError);
             try {
-                TrafficXmlParser parser = new TrafficXmlParser();
-
-                ArrayList<TrafficSituations> incidents = parser.parse(incidentsXml);
-                for (TrafficSituations situation : incidents) {
-                    situation.setCategory("INCIDENT");
-                }
-
-                ArrayList<TrafficSituations> roadworks = parser.parse(roadworksXml);
-                for (TrafficSituations situation : roadworks) {
-                    situation.setCategory("ROADWORKS");
-                }
-
-                ArrayList<TrafficSituations> allSituations = new ArrayList<>();
-                allSituations.addAll(incidents);
-                allSituations.addAll(roadworks);
-                
-                Log.d("TrafficDebug", "Parsed incidents count: " + incidents.size());
-                Log.d("TrafficDebug", "Parsed roadworks count: " + roadworks.size());
-                Log.d("TrafficDebug", "Total situations: " + allSituations.size());
-
-                updateTimeLiveData.postValue(updateTime + (isCachedData ? " (Offline Data)" : ""));
-                isCachedLiveData.postValue(isCachedData);
-                dataLiveData.postValue(allSituations);
-                
-                isDownloadingLiveData.postValue(false);
-                Log.d("TrafficDebug", "Successfully posted LiveData with " + allSituations.size() + " items");
-
-            } catch (Exception e) {
-                Log.e("TrafficDebug", "Error parsing traffic data", e);
-                isDownloadingLiveData.postValue(false);
-                statusLiveData.postValue("Unable to parse traffic information.");
+                incidentsXml = readFile(INCIDENTS_CACHE);
+                roadworksXml = readFile(ROADWORKS_CACHE);
+                updatedAt = prefs.getLong(PREF_UPDATED_AT, 0);
+                fromCache = true;
+            } catch (Exception cacheError) {
+                return Result.failure("Couldn't reach Traffic Scotland and there's no saved data yet.");
             }
-        });
+        }
+
+        try {
+            return Result.success(parseBoth(incidentsXml, roadworksXml), updatedAt, fromCache);
+        } catch (Exception e) {
+            Log.e(TAG, "Unable to parse traffic data", e);
+            return Result.failure("The traffic data couldn't be read.");
+        }
+    }
+
+    private String download(String urlString) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(urlString).openConnection();
+        try {
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(15000);
+            String credentials = BuildConfig.CLIENT_ID + ":" + BuildConfig.CLIENT_KEY;
+            connection.setRequestProperty("Authorization",
+                    "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
+
+            int code = connection.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw new IOException("HTTP " + code + " for " + urlString);
+            }
+            try (InputStream in = connection.getInputStream()) {
+                String body = readAll(in);
+                if (body.trim().isEmpty()) throw new IOException("Empty response from " + urlString);
+                return body;
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private void writeFile(String name, String data) {
+        try (FileOutputStream out = context.openFileOutput(name, Context.MODE_PRIVATE)) {
+            out.write(data.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.e(TAG, "Unable to write cache file " + name, e);
+        }
+    }
+
+    private String readFile(String name) throws IOException {
+        if (!new File(context.getFilesDir(), name).exists()) {
+            throw new IOException("No cache file " + name);
+        }
+        try (InputStream in = context.openFileInput(name)) {
+            String body = readAll(in);
+            if (body.trim().isEmpty()) throw new IOException("Empty cache file " + name);
+            return body;
+        }
+    }
+
+    // ---- Shared -------------------------------------------------------------------------
+
+    private static ArrayList<TrafficSituations> parseBoth(String incidentsXml, String roadworksXml) throws Exception {
+        TrafficXmlParser parser = new TrafficXmlParser();
+        ArrayList<TrafficSituations> all = new ArrayList<>();
+        for (TrafficSituations s : parser.parse(incidentsXml)) {
+            s.setCategory("INCIDENT");
+            all.add(s);
+        }
+        for (TrafficSituations s : parser.parse(roadworksXml)) {
+            s.setCategory("ROADWORKS");
+            all.add(s);
+        }
+        return all;
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16 * 1024];
+        int n;
+        while ((n = in.read(buffer)) != -1) {
+            out.write(buffer, 0, n);
+        }
+        return out.toString(StandardCharsets.UTF_8.name());
     }
 }

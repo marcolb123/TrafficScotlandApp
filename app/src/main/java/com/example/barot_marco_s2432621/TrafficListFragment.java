@@ -4,264 +4,120 @@ import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.ListView;
 import android.widget.TextView;
-import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.Locale;
+import com.google.android.material.color.MaterialColors;
 
+import java.util.List;
+
+/** List of situation cards with pull-to-refresh and loading, empty and error states. */
 public class TrafficListFragment extends Fragment {
 
     private TrafficViewModel viewModel;
+    private SituationAdapter adapter;
+    private final SituationAdapter.SkeletonAdapter skeletonAdapter = new SituationAdapter.SkeletonAdapter();
 
-    private Button startButton;
-    private TextView statusText;
-    private ListView trafficListView;
-    private EditText searchRoadInput;
-    private Button searchRoadButton;
-    private Button resetSearchButton;
-    private EditText distanceInput;
-    private Button searchDistanceButton;
-
-    private ArrayAdapter<String> trafficAdapter;
-    private ArrayList<String> trafficItems = new ArrayList<>();
-    private ArrayList<TrafficSituations> displayedSituations = new ArrayList<>();
+    private SwipeRefreshLayout swipeRefresh;
+    private RecyclerView recycler;
+    private View stateView;
+    private ImageView stateIcon;
+    private TextView stateTitle;
+    private TextView stateMessage;
+    private Button stateButton;
 
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        return inflater.inflate(R.layout.fragment_traffic_list, container, false);
+        return inflater.inflate(R.layout.fragment_list, container, false);
     }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-
-        // Bind views
-        startButton = view.findViewById(R.id.startButton);
-        statusText = view.findViewById(R.id.statusText);
-        trafficListView = view.findViewById(R.id.trafficListView);
-        searchRoadInput = view.findViewById(R.id.searchRoadInput);
-        searchRoadButton = view.findViewById(R.id.searchRoadButton);
-        resetSearchButton = view.findViewById(R.id.resetSearchButton);
-        distanceInput = view.findViewById(R.id.distanceInput);
-        searchDistanceButton = view.findViewById(R.id.searchDistanceButton);
-        Button btnShowMap = view.findViewById(R.id.btnShowMap);
-
-        // Adapter
-        trafficAdapter = new ArrayAdapter<String>(requireContext(), R.layout.item_traffic, trafficItems) {
-            @NonNull
-            @Override
-            public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
-                View row = convertView;
-                if (row == null) {
-                    row = getLayoutInflater().inflate(R.layout.item_traffic, parent, false);
-                }
-
-                ImageView icon = row.findViewById(R.id.trafficIcon);
-                TextView typeText = row.findViewById(R.id.trafficType);
-                TextView roadText = row.findViewById(R.id.trafficRoad);
-                TextView descriptionText = row.findViewById(R.id.trafficDescription);
-
-                if (position < displayedSituations.size()) {
-                    TrafficSituations situation = displayedSituations.get(position);
-
-                    icon.setImageResource(getSituationIcon(situation));
-                    typeText.setText(formatSituationType(situation.getType()));
-
-                    String category = situation.getCategory() == null ? "UNKNOWN" : situation.getCategory();
-                    roadText.setText("[" + category + "] " + formatValue(situation.getRoadName()));
-                    descriptionText.setText(formatValue(situation.getDescription()));
-
-                    // Colour resources have night variants in values-night/colors.xml
-                    int background = R.color.surface;
-                    if ("ROADWORKS".equals(category)) {
-                        String duration = situation.getDurationCategory();
-                        if ("LONG".equals(duration)) {
-                            background = R.color.row_roadworks_long;
-                        } else if ("SHORT".equals(duration)) {
-                            background = R.color.row_roadworks_short;
-                        }
-                    } else if ("INCIDENT".equals(category)) {
-                        background = R.color.row_incident;
-                    }
-                    row.setBackgroundColor(ContextCompat.getColor(requireContext(), background));
-                }
-                return row;
-            }
-        };
-        trafficListView.setAdapter(trafficAdapter);
-
-        // List item click
-        trafficListView.setOnItemClickListener((parent, view1, position, id) -> {
-            if (position < displayedSituations.size()) {
-                showSituationDetails(displayedSituations.get(position));
-            }
-        });
-
-        // Initialize ViewModel (scoping it to the Activity)
         viewModel = new ViewModelProvider(requireActivity()).get(TrafficViewModel.class);
 
-        // Observe ViewModel Data
-        viewModel.getDisplayedSituations().observe(getViewLifecycleOwner(), situations -> {
-            if (situations == null) return;
-            Log.d("TrafficDebug", "Fragment observed displayedSituations change. Count=" + situations.size());
-            displayedSituations.clear();
-            displayedSituations.addAll(situations);
-            
-            trafficItems.clear();
-            for (TrafficSituations s : situations) {
-                trafficItems.add(formatValue(s.getDescription()));
-            }
-            trafficAdapter.notifyDataSetChanged();
-            Log.d("TrafficDebug", "Fragment adapter notified with count=" + trafficItems.size());
-        });
+        swipeRefresh = view.findViewById(R.id.swipeRefresh);
+        recycler = view.findViewById(R.id.recycler);
+        stateView = view.findViewById(R.id.stateView);
+        stateIcon = view.findViewById(R.id.stateIcon);
+        stateTitle = view.findViewById(R.id.stateTitle);
+        stateMessage = view.findViewById(R.id.stateMessage);
+        stateButton = view.findViewById(R.id.stateButton);
 
-        viewModel.getStatusMessage().observe(getViewLifecycleOwner(), msg -> {
-            statusText.setText(msg);
-        });
+        adapter = new SituationAdapter(s -> DetailsBottomSheet.show(getParentFragmentManager(), s));
+        recycler.setLayoutManager(new LinearLayoutManager(requireContext()));
+        recycler.setAdapter(adapter);
 
-        viewModel.getIsDownloading().observe(getViewLifecycleOwner(), isDownloading -> {
-            startButton.setEnabled(!isDownloading);
-        });
+        swipeRefresh.setColorSchemeColors(MaterialColors.getColor(view, androidx.appcompat.R.attr.colorPrimary));
+        swipeRefresh.setProgressBackgroundColorSchemeColor(
+                MaterialColors.getColor(view, com.google.android.material.R.attr.colorSurfaceContainerHigh));
+        swipeRefresh.setOnRefreshListener(viewModel::refresh);
 
-        // Listeners
-        startButton.setOnClickListener(v -> viewModel.fetchData());
-        
-        searchRoadButton.setOnClickListener(v -> {
-            viewModel.searchRoadQuery = searchRoadInput.getText().toString();
-            viewModel.applyFilters();
-        });
-        
-        searchDistanceButton.setOnClickListener(v -> {
-            viewModel.distanceQuery = distanceInput.getText().toString();
-            viewModel.applyFilters();
-        });
-        
-        resetSearchButton.setOnClickListener(v -> {
-            searchRoadInput.setText("");
-            distanceInput.setText("");
-            viewModel.searchRoadQuery = "";
-            viewModel.distanceQuery = "";
-            viewModel.applyFilters();
-        });
+        viewModel.getDisplayed().observe(getViewLifecycleOwner(), list -> render());
+        viewModel.getLoading().observe(getViewLifecycleOwner(), loading -> render());
+        viewModel.getError().observe(getViewLifecycleOwner(), error -> render());
+    }
 
-        btnShowMap.setOnClickListener(v -> {
-            // Replace fragment
-            requireActivity().getSupportFragmentManager().beginTransaction()
-                    .replace(R.id.fragment_container, new TrafficMapFragment())
-                    .addToBackStack(null)
-                    .commit();
-        });
+    private void render() {
+        List<TrafficSituations> items = viewModel.getDisplayed().getValue();
+        boolean loading = Boolean.TRUE.equals(viewModel.getLoading().getValue());
+        String error = viewModel.getError().getValue();
+        boolean hasData = viewModel.hasData();
 
-        // Restore view state
-        searchRoadInput.setText(viewModel.searchRoadQuery);
-        distanceInput.setText(viewModel.distanceQuery);
+        TrafficFilter.Criteria criteria = viewModel.getCriteria();
+        adapter.setCentre(criteria.centreLat, criteria.centreLon);
 
-        Log.d("TrafficDebug", "Fragment onViewCreated: hasDownloaded=" + viewModel.hasDownloaded());
+        // Spinner only for refreshes; the first load uses skeleton cards instead
+        swipeRefresh.setRefreshing(loading && hasData);
 
-        // First startup load
-        if (!viewModel.hasDownloaded()) {
-            Log.d("TrafficDebug", "Fragment calling fetchData");
-            viewModel.fetchData();
+        if (!hasData && error == null) {
+            showList(skeletonAdapter);
+        } else if (!hasData) {
+            showState(R.drawable.ic_cloud_off, getString(R.string.error_title), error,
+                    getString(R.string.retry), v -> viewModel.refresh());
+        } else if (items == null || items.isEmpty()) {
+            String message = criteria.hasCentre()
+                    ? getString(R.string.empty_near_me, (int) criteria.radiusKm)
+                    : getString(R.string.empty_message);
+            showState(R.drawable.ic_search_off, getString(R.string.empty_title), message,
+                    getString(R.string.clear_filters), v -> ((MainActivity) requireActivity()).clearAllFilters());
         } else {
-            Log.d("TrafficDebug", "Fragment skipping fetchData because already downloaded");
+            boolean wasSkeleton = recycler.getAdapter() != adapter;
+            showList(adapter);
+            adapter.submitList(items, () -> {
+                if (wasSkeleton) recycler.scrollToPosition(0);
+            });
         }
     }
 
-    @Override
-    public void onPause() {
-        super.onPause();
-        viewModel.searchRoadQuery = searchRoadInput.getText().toString();
-        viewModel.distanceQuery = distanceInput.getText().toString();
+    private void showList(RecyclerView.Adapter<?> which) {
+        stateView.setVisibility(View.GONE);
+        recycler.setVisibility(View.VISIBLE);
+        if (recycler.getAdapter() != which) recycler.setAdapter(which);
     }
 
-    private int getSituationIcon(TrafficSituations situation) {
-        String type = situation.getType() == null ? "" : situation.getType();
-        String normalizedType = type.toLowerCase(Locale.ROOT);
-        
-        if (normalizedType.contains("accident")) {
-            return R.drawable.ic_accident;
-        } else if (normalizedType.contains("vehicle")) {
-            return R.drawable.ic_vehicle;
-        } else if (normalizedType.contains("lane") || normalizedType.contains("carriageway")) {
-            return R.drawable.ic_lane;
-        } else if (normalizedType.contains("obstruction")) {
-            return R.drawable.ic_obstruction;
-        } else if ("ROADWORKS".equals(situation.getCategory()) || normalizedType.contains("work")) {
-            return R.drawable.ic_roadworks;
-        }
-        return R.drawable.ic_information;
+    private void showState(int icon, String title, String message, String button, View.OnClickListener action) {
+        recycler.setVisibility(View.GONE);
+        stateView.setVisibility(View.VISIBLE);
+        stateIcon.setImageResource(icon);
+        stateTitle.setText(title);
+        stateMessage.setText(message);
+        stateButton.setText(button);
+        stateButton.setOnClickListener(action);
     }
 
-    private String formatSituationType(String type) {
-        if (type == null || type.trim().isEmpty()) return "Unknown incident";
-        switch (type) {
-            case "RoadOrCarriagewayOrLaneManagement": return "Road Management";
-            case "Accident": return "Traffic Accident";
-            case "MaintenanceWorks": return "Maintenance Works";
-            case "ConstructionWorks": return "Construction Works";
-            case "VehicleObstruction": return "Vehicle Obstruction";
-            case "GeneralObstruction": return "Road Obstruction";
-            default: return type;
-        }
-    }
-
-    private String formatValue(String value) {
-        return (value == null || value.trim().isEmpty()) ? "Not available" : value;
-    }
-
-    private void showSituationDetails(TrafficSituations situation) {
-        View dialogView = getLayoutInflater().inflate(R.layout.dialog_traffic_details, null);
-
-        TextView roadText = dialogView.findViewById(R.id.detailRoad);
-        TextView typeText = dialogView.findViewById(R.id.detailType);
-        TextView descriptionText = dialogView.findViewById(R.id.detailDescription);
-        TextView impactText = dialogView.findViewById(R.id.detailImpact);
-        TextView startDateText = dialogView.findViewById(R.id.detailStartDate);
-        TextView endDateText = dialogView.findViewById(R.id.detailEndDate);
-
-        roadText.setText(formatValue(situation.getRoadName()));
-        typeText.setText(formatSituationType(situation.getType()));
-        descriptionText.setText(formatValue(situation.getDescription()));
-        
-        String impact = situation.getImpact();
-        if (impact != null && impact.startsWith("numberOfOperationalLanes:")) {
-            impact = "Operational lanes: " + impact.substring("numberOfOperationalLanes:".length()).trim();
-        }
-        impactText.setText(formatValue(impact));
-        
-        startDateText.setText(formatDate(situation.getStartDate()));
-        endDateText.setText(formatDate(situation.getEndDate()));
-
-        new AlertDialog.Builder(requireContext())
-                .setView(dialogView)
-                .setPositiveButton("Close", null)
-                .show();
-    }
-    
-    private String formatDate(String dateString) {
-        if (dateString == null || dateString.trim().isEmpty()) return "Not available";
-        try {
-            OffsetDateTime date = OffsetDateTime.parse(dateString);
-            DateTimeFormatter formatter = DateTimeFormatter.ofPattern("d MMMM yyyy, h:mm a", Locale.UK);
-            return date.format(formatter);
-        } catch (Exception e) {
-            return dateString;
-        }
+    /** Scrolls back to the top, e.g. after a new search. */
+    public void scrollToTop() {
+        if (recycler != null) recycler.scrollToPosition(0);
     }
 }

@@ -187,4 +187,27 @@ public class TrafficXmlParserTest {
         assertEquals("M8", situation.getRoadName());
         assertEquals("2026-03-01T10:00:00Z", situation.getStartDate());
     }
+
+    @Test
+    public void testLocationNameDirectionAndIlcRoad() throws Exception {
+        String xml = "<situation xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" id=\"INC_404\">" +
+                "  <situationRecord xsi:type=\"AbnormalTraffic\" id=\"REC_404\">" +
+                "    <impact><numberOfLanesRestricted>2</numberOfLanesRestricted></impact>" +
+                "    <generalPublicComment><comment><values><value>2 lanes restricted Eastbound</value></values></comment></generalPublicComment>" +
+                "    <groupOfLocations><tpegLinearLocation>" +
+                "      <tpegDirection>eastBound</tpegDirection>" +
+                "      <to><pointCoordinates><latitude>55.866</latitude><longitude>-4.271</longitude></pointCoordinates>" +
+                "        <ilc><descriptor><values><value>M8</value></values></descriptor></ilc>" +
+                "        <otherName><descriptor><values><value>M8 J18 Charing Cross</value></values></descriptor></otherName>" +
+                "      </to>" +
+                "    </tpegLinearLocation></groupOfLocations>" +
+                "  </situationRecord>" +
+                "</situation>";
+
+        TrafficSituations s = parser.parse(xml).get(0);
+        assertEquals("M8", s.getRoadName());
+        assertEquals("M8 J18 Charing Cross", s.getLocationName());
+        assertEquals("eastBound", s.getDirection());
+        assertEquals("2 lanes restricted Eastbound", s.getDescription());
+    }
 }

@@ -12,20 +12,36 @@ android {
     val secretsFile = rootProject.file("secrets.properties")
     val secrets = Properties()
     if (secretsFile.exists()) {
-        secrets.load(secretsFile.inputStream())
+        secretsFile.inputStream().use { secrets.load(it) }
     }
 
     defaultConfig {
         applicationId = "com.example.barot_marco_s2432621"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
-
-        buildConfigField("String", "CLIENT_ID", "\"${secrets.getProperty("CLIENT_ID", "")}\"")
-        buildConfigField("String", "CLIENT_KEY", "\"${secrets.getProperty("CLIENT_KEY", "")}\"")
+        versionCode = 2
+        versionName = "2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // "demo" runs from a bundled snapshot of the feed and needs no API credentials.
+    // "live" downloads the real Traffic Scotland DATEX II feeds.
+    flavorDimensions += "data"
+    productFlavors {
+        create("demo") {
+            dimension = "data"
+            versionNameSuffix = "-demo"
+            buildConfigField("boolean", "DEMO_MODE", "true")
+            buildConfigField("String", "CLIENT_ID", "\"\"")
+            buildConfigField("String", "CLIENT_KEY", "\"\"")
+        }
+        create("live") {
+            dimension = "data"
+            buildConfigField("boolean", "DEMO_MODE", "false")
+            buildConfigField("String", "CLIENT_ID", "\"${secrets.getProperty("CLIENT_ID", "")}\"")
+            buildConfigField("String", "CLIENT_KEY", "\"${secrets.getProperty("CLIENT_KEY", "")}\"")
+        }
     }
 
     buildTypes {
@@ -41,7 +57,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildFeatures {
-        viewBinding = true
         buildConfig = true
     }
 }
@@ -51,16 +66,22 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.constraintlayout)
     implementation(libs.material)
+    implementation(libs.recyclerview)
+    implementation(libs.swiperefreshlayout)
     implementation(libs.play.services.maps)
+    implementation(libs.play.services.location)
+    implementation(libs.maps.utils)
     testImplementation(libs.junit)
-    testImplementation("net.sf.kxml:kxml2:2.3.0")
-    testImplementation("xmlpull:xmlpull:1.1.3.1")
+    testImplementation(libs.kxml2)
+    testImplementation(libs.xmlpull)
     androidTestImplementation(libs.espresso.core)
     androidTestImplementation(libs.ext.junit)
 }
+
 secrets {
     propertiesFileName = "secrets.properties"
-    defaultPropertiesFileName = "local.properties"
+    // Committed placeholder values so a fresh clone builds without any keys
+    defaultPropertiesFileName = "secrets.defaults.properties"
     ignoreList.add("CLIENT_ID")
     ignoreList.add("CLIENT_KEY")
 }
