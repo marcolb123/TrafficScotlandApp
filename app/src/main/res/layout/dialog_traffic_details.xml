@@ -6,7 +6,7 @@
     android:layout_height="wrap_content"
     android:fillViewport="true"
     android:padding="20dp"
-    android:background="#FFFFFF">
+    android:background="@color/surface">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -20,7 +20,7 @@
             android:text="TRAFFIC INFORMATION"
             android:textSize="14sp"
             android:textStyle="bold"
-            android:textColor="#64748B"
+            android:textColor="@color/text_label"
             android:layout_marginBottom="12dp" />
 
         <!-- Road name -->
@@ -31,7 +31,7 @@
             android:text="Road"
             android:textSize="26sp"
             android:textStyle="bold"
-            android:textColor="#163B65"
+            android:textColor="@color/text_accent"
             android:layout_marginBottom="5dp" />
 
         <!-- Incident type -->
@@ -41,7 +41,7 @@
             android:layout_height="wrap_content"
             android:text="Incident Type"
             android:textSize="16sp"
-            android:textColor="#475569"
+            android:textColor="@color/text_secondary"
             android:layout_marginBottom="18dp" />
 
         <!-- Description section -->
@@ -51,7 +51,7 @@
             android:text="DESCRIPTION"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="#64748B"
+            android:textColor="@color/text_label"
             android:layout_marginBottom="6dp" />
 
         <TextView
@@ -60,14 +60,14 @@
             android:layout_height="wrap_content"
             android:text="Description"
             android:textSize="16sp"
-            android:textColor="#1E293B"
+            android:textColor="@color/text_body"
             android:layout_marginBottom="20dp" />
 
         <!-- Impact section -->
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E2E8F0"
+            android:background="@color/divider_light"
             android:layout_marginBottom="16dp" />
 
         <TextView
@@ -76,7 +76,7 @@
             android:text="TRAFFIC IMPACT"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="#64748B"
+            android:textColor="@color/text_label"
             android:layout_marginBottom="6dp" />
 
         <TextView
@@ -85,14 +85,14 @@
             android:layout_height="wrap_content"
             android:text="Impact"
             android:textSize="16sp"
-            android:textColor="#1E293B"
+            android:textColor="@color/text_body"
             android:layout_marginBottom="20dp" />
 
         <!-- Dates section -->
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
-            android:background="#E2E8F0"
+            android:background="@color/divider_light"
             android:layout_marginBottom="16dp" />
 
         <TextView
@@ -101,7 +101,7 @@
             android:text="START DATE"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="#64748B"
+            android:textColor="@color/text_label"
             android:layout_marginBottom="6dp" />
 
         <TextView
@@ -110,7 +110,7 @@
             android:layout_height="wrap_content"
             android:text="Start Date"
             android:textSize="15sp"
-            android:textColor="#1E293B"
+            android:textColor="@color/text_body"
             android:layout_marginBottom="18dp" />
 
         <TextView
@@ -119,7 +119,7 @@
             android:text="END DATE"
             android:textSize="12sp"
             android:textStyle="bold"
-            android:textColor="#64748B"
+            android:textColor="@color/text_label"
             android:layout_marginBottom="6dp" />
 
         <TextView
@@ -128,7 +128,7 @@
             android:layout_height="wrap_content"
             android:text="End Date"
             android:textSize="15sp"
-            android:textColor="#1E293B"
+            android:textColor="@color/text_body"
             android:layout_marginBottom="12dp" />
 
     </LinearLayout>

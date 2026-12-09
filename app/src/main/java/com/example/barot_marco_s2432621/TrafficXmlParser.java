@@ -108,7 +108,9 @@ public class TrafficXmlParser {
                                 }
                             }
 
-                            for (int i = 0; i < parser.getAttributeCount(); i++) {
+                            // A situation can hold several records; the other fields keep their
+                            // first value, so keep the first record's type too for consistency.
+                            for (int i = 0; type.isEmpty() && i < parser.getAttributeCount(); i++) {
                                 String attrName = parser.getAttributeName(i);
                                 if (attrName.equalsIgnoreCase("type") || attrName.toLowerCase().endsWith(":type")) {
                                     String attrVal = parser.getAttributeValue(i);

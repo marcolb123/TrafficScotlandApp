@@ -97,7 +97,7 @@ public class TrafficRepository {
                                  MutableLiveData<String> updateTimeLiveData,
                                  MutableLiveData<Boolean> isCachedLiveData) {
                                      
-        isDownloadingLiveData.postValue(true);
+        // isDownloadingLiveData is set to true synchronously by the caller (TrafficViewModel)
         statusLiveData.postValue("Downloading incidents and roadworks...");
 
         executorService.execute(() -> {

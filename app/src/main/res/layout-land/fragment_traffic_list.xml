@@ -8,7 +8,7 @@
     android:layout_height="match_parent"
     android:orientation="horizontal"
     android:padding="12dp"
-    android:background="#F5F7FA"
+    android:background="@color/screen_background"
     tools:context=".MainActivity">
 
     <!-- Left Column: Controls (40% width) -->
@@ -32,7 +32,7 @@
                 android:text="Traffic Scotland"
                 android:textSize="22sp"
                 android:textStyle="bold"
-                android:textColor="#163B65"
+                android:textColor="@color/text_accent"
                 android:gravity="center"
                 android:layout_marginBottom="12dp" />
 
@@ -43,7 +43,7 @@
                 android:layout_height="wrap_content"
                 android:text="Press Start to load traffic incidents"
                 android:textSize="14sp"
-                android:textColor="#555555"
+                android:textColor="@color/text_muted"
                 android:gravity="center"
                 android:padding="8dp"
                 android:layout_marginBottom="8dp" />
@@ -66,7 +66,7 @@
                 android:text="Search Near Glasgow"
                 android:textSize="14sp"
                 android:textStyle="bold"
-                android:textColor="#163B65"
+                android:textColor="@color/text_accent"
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="4dp" />
 
@@ -135,9 +135,9 @@
         android:layout_width="0dp"
         android:layout_height="match_parent"
         android:layout_weight="0.6"
-        android:divider="#CCCCCC"
+        android:divider="@color/divider"
         android:dividerHeight="1dp"
-        android:background="#FFFFFF"
+        android:background="@color/surface"
         android:padding="8dp"
         android:clipToPadding="false" />
 

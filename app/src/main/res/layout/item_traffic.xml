@@ -8,7 +8,7 @@
     android:gravity="center_vertical"
     android:minHeight="88dp"
     android:padding="12dp"
-    android:background="#FFFFFF">
+    android:background="@color/surface">
 
     <!-- Traffic situation icon -->
     <ImageView
@@ -31,7 +31,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Traffic Situation"
-            android:textColor="#163B65"
+            android:textColor="@color/text_accent"
             android:textSize="16sp"
             android:textStyle="bold" />
 
@@ -40,7 +40,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Road"
-            android:textColor="#475569"
+            android:textColor="@color/text_secondary"
             android:textSize="13sp"
             android:layout_marginTop="3dp" />
 
@@ -49,7 +49,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Description"
-            android:textColor="#1E293B"
+            android:textColor="@color/text_body"
             android:textSize="14sp"
             android:maxLines="3"
             android:ellipsize="end"

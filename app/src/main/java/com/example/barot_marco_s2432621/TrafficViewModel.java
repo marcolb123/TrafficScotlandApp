@@ -8,9 +8,12 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.Observer;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 public class TrafficViewModel extends AndroidViewModel {
     
@@ -27,6 +30,9 @@ public class TrafficViewModel extends AndroidViewModel {
     public String searchRoadQuery = "";
     public String distanceQuery = "";
     
+    private static final double GLASGOW_LAT = 55.8642;
+    private static final double GLASGOW_LON = -4.2518;
+
     private final long REFRESH_INTERVAL = 60 * 60 * 1000; // 60 minutes
     private final Runnable refreshRunnable = new Runnable() {
         @Override
@@ -35,22 +41,33 @@ public class TrafficViewModel extends AndroidViewModel {
         }
     };
 
+    // Kept as fields so they can be removed in onCleared()
+    private final Observer<ArrayList<TrafficSituations>> dataObserver = situations -> applyFilters();
+    private final Observer<Boolean> downloadingObserver = downloading -> {
+        // Reschedule whenever a download finishes, whether it succeeded or failed,
+        // so a single network failure does not stop the hourly auto-refresh.
+        if (!Boolean.TRUE.equals(downloading)) {
+            scheduleRefresh();
+        }
+    };
+
     public TrafficViewModel(@NonNull Application application) {
         super(application);
         repository = new TrafficRepository(application);
-        
+
         // Observe repository data changes
-        allTrafficSituations.observeForever(situations -> {
-            applyFilters();
-            scheduleRefresh();
-        });
+        allTrafficSituations.observeForever(dataObserver);
+        isDownloading.observeForever(downloadingObserver);
     }
-    
+
     public void fetchData() {
         Log.d("TrafficDebug", "ViewModel fetchData called");
         if (Boolean.TRUE.equals(isDownloading.getValue())) {
             return;
         }
+        // Set synchronously (fetchData runs on the main thread) so a second tap
+        // before the repository's background work starts is rejected above.
+        isDownloading.setValue(true);
         handler.removeCallbacks(refreshRunnable);
         repository.fetchTrafficData(allTrafficSituations, statusMessage, isDownloading, lastUpdateTime, isCachedData);
     }
@@ -70,72 +87,83 @@ public class TrafficViewModel extends AndroidViewModel {
         
         Log.d("TrafficDebug", "applyFilters processing " + all.size() + " situations");
         
-        ArrayList<TrafficSituations> results = new ArrayList<>();
-        String query = searchRoadQuery.trim().toUpperCase();
-        
-        if (!query.isEmpty()) {
-            for (TrafficSituations situation : all) {
-                String roadName = situation.getRoadName();
-                String desc = situation.getDescription();
-                
-                boolean matchesRoad = false;
-                if (roadName != null) {
-                    matchesRoad = java.util.regex.Pattern.compile("(?<![A-Z0-9])" + java.util.regex.Pattern.quote(query) + "(?![A-Z0-9])").matcher(roadName.toUpperCase()).find();
-                }
-                boolean matchesDescription = false;
-                if (desc != null) {
-                    matchesDescription = java.util.regex.Pattern.compile("(?<![A-Z0-9])" + java.util.regex.Pattern.quote(query) + "(?![A-Z0-9])").matcher(desc.toUpperCase()).find();
-                }
-                
-                if (matchesRoad || matchesDescription) {
-                    results.add(situation);
-                }
-            }
-            updateStatusForSearch(results.size(), query);
-        } else if (!distanceQuery.trim().isEmpty()) {
+        String query = searchRoadQuery.trim().toUpperCase(Locale.ROOT);
+        String distanceText = distanceQuery.trim();
+
+        // Parse the radius up front; null means "no distance filter".
+        Double radiusKm = null;
+        boolean invalidDistance = false;
+        if (!distanceText.isEmpty()) {
             try {
-                double radiusKm = Double.parseDouble(distanceQuery.trim());
-                // Glasgow coords
-                android.location.Location glasgow = new android.location.Location("");
-                glasgow.setLatitude(55.8642);
-                glasgow.setLongitude(-4.2518);
-                
-                for (TrafficSituations situation : all) {
-                    double lat = situation.getLatitude();
-                    double lng = situation.getLongitude();
-                    if (Double.isNaN(lat) || Double.isNaN(lng)) continue;
-                    
-                    android.location.Location loc = new android.location.Location("");
-                    loc.setLatitude(lat);
-                    loc.setLongitude(lng);
-                    
-                    if (glasgow.distanceTo(loc) / 1000.0 <= radiusKm) {
-                        results.add(situation);
-                    }
+                double parsed = Double.parseDouble(distanceText);
+                if (parsed > 0 && !Double.isInfinite(parsed)) {
+                    radiusKm = parsed;
+                } else {
+                    invalidDistance = true;
                 }
-                statusMessage.setValue("Found " + results.size() + " situations within " + radiusKm + " km of Glasgow" + getUpdatedTimeString());
-            } catch (Exception e) {
-                results.addAll(all);
-                statusMessage.setValue("Invalid distance format.");
+            } catch (NumberFormatException e) {
+                invalidDistance = true;
             }
+        }
+
+        // Road and distance filters combine: an item must pass every active filter.
+        Pattern roadPattern = query.isEmpty() ? null
+                : Pattern.compile("(?<![A-Z0-9])" + Pattern.quote(query) + "(?![A-Z0-9])");
+        android.location.Location glasgow = null;
+        if (radiusKm != null) {
+            glasgow = new android.location.Location("");
+            glasgow.setLatitude(GLASGOW_LAT);
+            glasgow.setLongitude(GLASGOW_LON);
+        }
+
+        ArrayList<TrafficSituations> results = new ArrayList<>();
+        int incCount = 0;
+        int rwCount = 0;
+        for (TrafficSituations situation : all) {
+            if (roadPattern != null && !matchesRoad(roadPattern, situation)) continue;
+            if (glasgow != null && !isWithinRadius(glasgow, situation, radiusKm)) continue;
+
+            results.add(situation);
+            if ("INCIDENT".equals(situation.getCategory())) incCount++;
+            else if ("ROADWORKS".equals(situation.getCategory())) rwCount++;
+        }
+
+        if (invalidDistance) {
+            statusMessage.setValue("Invalid distance: enter a positive number of km.");
+        } else if (roadPattern != null || radiusKm != null) {
+            StringBuilder msg = new StringBuilder("Found " + results.size() + " situations");
+            if (roadPattern != null) msg.append(" for ").append(query);
+            if (radiusKm != null) msg.append(" within ").append(formatKm(radiusKm)).append(" km of Glasgow");
+            statusMessage.setValue(msg + getUpdatedTimeString());
         } else {
-            results.addAll(all);
-            
-            int incCount = 0;
-            int rwCount = 0;
-            for (TrafficSituations s : all) {
-                if ("INCIDENT".equals(s.getCategory())) incCount++;
-                else if ("ROADWORKS".equals(s.getCategory())) rwCount++;
-            }
             statusMessage.setValue("Incidents: " + incCount + " | Roadworks: " + rwCount + getUpdatedTimeString());
         }
         
         Log.d("TrafficDebug", "applyFilters finished with " + results.size() + " results");
         displayedSituations.setValue(results);
     }
-    
-    private void updateStatusForSearch(int size, String query) {
-        statusMessage.setValue("Found " + size + " situations for " + query + getUpdatedTimeString());
+
+    private static boolean matchesRoad(Pattern pattern, TrafficSituations situation) {
+        String roadName = situation.getRoadName();
+        String desc = situation.getDescription();
+        return (roadName != null && pattern.matcher(roadName.toUpperCase(Locale.ROOT)).find())
+                || (desc != null && pattern.matcher(desc.toUpperCase(Locale.ROOT)).find());
+    }
+
+    private static boolean isWithinRadius(android.location.Location centre, TrafficSituations situation, double radiusKm) {
+        double lat = situation.getLatitude();
+        double lng = situation.getLongitude();
+        if (Double.isNaN(lat) || Double.isNaN(lng)) return false;
+
+        android.location.Location loc = new android.location.Location("");
+        loc.setLatitude(lat);
+        loc.setLongitude(lng);
+        return centre.distanceTo(loc) / 1000.0 <= radiusKm;
+    }
+
+    private static String formatKm(double km) {
+        // "20" rather than "20.0", but keep decimals such as "2.5"
+        return km == Math.rint(km) ? String.valueOf((long) km) : String.valueOf(km);
     }
     
     private String getUpdatedTimeString() {
@@ -150,6 +178,8 @@ public class TrafficViewModel extends AndroidViewModel {
     protected void onCleared() {
         super.onCleared();
         handler.removeCallbacks(refreshRunnable);
+        allTrafficSituations.removeObserver(dataObserver);
+        isDownloading.removeObserver(downloadingObserver);
     }
 
     public boolean hasDownloaded() {

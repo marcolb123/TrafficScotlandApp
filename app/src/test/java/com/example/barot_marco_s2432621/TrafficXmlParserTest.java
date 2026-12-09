@@ -165,4 +165,26 @@ public class TrafficXmlParserTest {
         String xml = "<situation id=\"INC_808\"><situationRecord><unclosedTag>test</situation>";
         parser.parse(xml);
     }
+
+    @Test
+    public void testMultipleRecordsKeepFirstType() throws Exception {
+        String xml = "<situation xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" id=\"INC_303\">" +
+                "  <situationRecord xsi:type=\"Accident\" id=\"REC_303A\">" +
+                "    <roadName>M8</roadName>" +
+                "    <overallStartTime>2026-03-01T10:00:00Z</overallStartTime>" +
+                "  </situationRecord>" +
+                "  <situationRecord xsi:type=\"RoadOrCarriagewayOrLaneManagement\" id=\"REC_303B\">" +
+                "    <roadName>A8</roadName>" +
+                "    <overallStartTime>2026-03-02T10:00:00Z</overallStartTime>" +
+                "  </situationRecord>" +
+                "</situation>";
+
+        ArrayList<TrafficSituations> results = parser.parse(xml);
+        assertEquals(1, results.size());
+
+        TrafficSituations situation = results.get(0);
+        assertEquals("Accident", situation.getType());
+        assertEquals("M8", situation.getRoadName());
+        assertEquals("2026-03-01T10:00:00Z", situation.getStartDate());
+    }
 }

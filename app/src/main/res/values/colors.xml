@@ -2,4 +2,20 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Semantic colours: dark variants live in values-night/colors.xml -->
+    <color name="screen_background">#F5F7FA</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="text_accent">#163B65</color>
+    <color name="text_secondary">#475569</color>
+    <color name="text_muted">#555555</color>
+    <color name="text_label">#64748B</color>
+    <color name="text_body">#1E293B</color>
+    <color name="divider">#CCCCCC</color>
+    <color name="divider_light">#E2E8F0</color>
+
+    <!-- List row highlights -->
+    <color name="row_incident">#FFEBEE</color>
+    <color name="row_roadworks_long">#FFF3E0</color>
+    <color name="row_roadworks_short">#F1F8E9</color>
 </resources>

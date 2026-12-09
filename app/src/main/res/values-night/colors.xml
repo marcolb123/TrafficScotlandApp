@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="screen_background">#121418</color>
+    <color name="surface">#1E2228</color>
+    <color name="text_accent">#9EC5F5</color>
+    <color name="text_secondary">#B0BAC6</color>
+    <color name="text_muted">#A0A8B2</color>
+    <color name="text_label">#94A3B8</color>
+    <color name="text_body">#E5E9EF</color>
+    <color name="divider">#3A404A</color>
+    <color name="divider_light">#333943</color>
+
+    <color name="row_incident">#3A2326</color>
+    <color name="row_roadworks_long">#3A2E1E</color>
+    <color name="row_roadworks_short">#26321F</color>
+</resources>

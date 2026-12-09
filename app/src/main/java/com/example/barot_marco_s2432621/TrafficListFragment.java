@@ -1,6 +1,5 @@
 package com.example.barot_marco_s2432621;
 
-import android.graphics.Color;
 import android.os.Bundle;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -16,6 +15,7 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -87,17 +87,19 @@ public class TrafficListFragment extends Fragment {
                     roadText.setText("[" + category + "] " + formatValue(situation.getRoadName()));
                     descriptionText.setText(formatValue(situation.getDescription()));
 
-                    row.setBackgroundColor(Color.WHITE);
+                    // Colour resources have night variants in values-night/colors.xml
+                    int background = R.color.surface;
                     if ("ROADWORKS".equals(category)) {
                         String duration = situation.getDurationCategory();
                         if ("LONG".equals(duration)) {
-                            row.setBackgroundColor(Color.parseColor("#FFF3E0"));
+                            background = R.color.row_roadworks_long;
                         } else if ("SHORT".equals(duration)) {
-                            row.setBackgroundColor(Color.parseColor("#F1F8E9"));
+                            background = R.color.row_roadworks_short;
                         }
                     } else if ("INCIDENT".equals(category)) {
-                        row.setBackgroundColor(Color.parseColor("#FFEBEE"));
+                        background = R.color.row_incident;
                     }
+                    row.setBackgroundColor(ContextCompat.getColor(requireContext(), background));
                 }
                 return row;
             }
